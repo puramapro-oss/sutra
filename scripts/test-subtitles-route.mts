@@ -36,6 +36,7 @@ mock.module('../src/lib/claude.ts', {
 // Only authentication and the external translation boundary are synthetic.
 const { POST } = await import('../src/app/api/subtitles/route.ts')
 const { POST: exportSubtitles } = await import('../src/app/api/subtitles/export/route.ts')
+const { POST: translateSubtitles } = await import('../src/app/api/subtitles/translate/route.ts')
 const { parseSRT } = await import('../src/lib/subtitles.ts')
 
 beforeEach(() => {
@@ -388,3 +389,42 @@ test('a Windows SRT import can be exported without merging cues or changing thei
   assert.equal(await response.text(), importedSRT)
   assert.equal(translationCalls, 0)
 })
+
+test('exported timestamps over 99 hours survive SRT import', async () => {
+  const cue = { text: 'Fin du montage.', start: 359999.999, end: 360000.001 }
+  const response = await exportSubtitles(request(JSON.stringify({ subtitles: [cue] })))
+  assert.equal(response.status, 200)
+  assert.deepEqual(parseSRT(await response.text()), [cue])
+})
+
+test('invalid SRT times are skipped and a genuine zero is preserved', () => {
+  const cues = parseSRT([
+    '1\n00:00:00,000 --> 00:00:01,000\nDébut.',
+    '2\n1 --> 00:00:02,000\nAbsent.',
+    '3\n00:70:00,000 --> 01:11:00,000\nAbsent.',
+    '4\n00:00:02,000 --> 00:00:01,000\nAbsent.',
+  ].join('\n\n'))
+  assert.deepEqual(cues, [{ text: 'Début.', start: 0, end: 1 }])
+})
+
+for (const [name, handler] of [['export', exportSubtitles], ['translate', translateSubtitles]] as const) {
+  test(`${name} rejects malformed subtitle requests before producing output or translating`, async () => {
+    const validCue = { text: 'Bonjour.', start: 0, end: 1 }
+    const invalidCues = [null, {}, { ...validCue, end: '1' }, { ...validCue, start: -1 },
+      { ...validCue, end: -1 }, { ...validCue, start: 2 }, { ...validCue, end: 1e20 }, { ...validCue, text: ' ' }]
+    for (const body of ['null', '{', ...invalidCues.map(cue =>
+      JSON.stringify({ subtitles: [validCue, cue], targetLang: 'en' }))]) {
+      const response = await handler(request(body))
+      assert.equal(response.status, 400, body)
+      assert.equal(translationCalls, 0)
+    }
+  })
+
+  test(`${name} preserves the existing zero-length cue supported by SRT rounding`, async () => {
+    const response = await handler(request(JSON.stringify({
+      subtitles: [{ text: 'Bonjour.', start: 0, end: 0 }], targetLang: 'en',
+    })))
+    assert.equal(response.status, 200)
+    assert.equal(translationCalls, name === 'translate' ? 1 : 0)
+  })
+}

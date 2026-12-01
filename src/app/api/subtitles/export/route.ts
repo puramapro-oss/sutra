@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { createServerClient } from '@/lib/supabase-server'
 import { generateSRT } from '@/lib/subtitles'
-import type { SubtitleEntry } from '@/types'
+import { readSubtitleRequest } from '@/lib/subtitle-request'
 
 export async function POST(req: Request) {
   try {
@@ -12,14 +12,12 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Non autorise' }, { status: 401 })
     }
 
-    const body = await req.json()
-    const { subtitles } = body as { subtitles?: SubtitleEntry[] }
-
-    if (!subtitles || !Array.isArray(subtitles) || subtitles.length === 0) {
+    const body = await readSubtitleRequest(req)
+    if (!body) {
       return NextResponse.json({ error: 'Sous-titres requis' }, { status: 400 })
     }
 
-    const srt = generateSRT(subtitles)
+    const srt = generateSRT(body.subtitles)
 
     return new Response(srt, {
       status: 200,

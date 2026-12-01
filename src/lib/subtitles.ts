@@ -99,11 +99,12 @@ function formatSRTTime(seconds: number): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(ms).padStart(3, '0')}`
 }
 
-function parseSRTTime(time: string): number {
-  const match = time.trim().match(/^(\d{2}):(\d{2}):(\d{2})[,.](\d{3})$/)
-  if (!match) return 0
+function parseSRTTime(time: string): number | null {
+  const match = time.match(/^(\d{2,}):([0-5]\d):([0-5]\d)[,.](\d{3})$/)
+  if (!match) return null
   const [, h, m, s, ms] = match
-  return parseInt(h) * 3600 + parseInt(m) * 60 + parseInt(s) + parseInt(ms) / 1000
+  const milliseconds = ((Number(h) * 60 + Number(m)) * 60 + Number(s)) * 1000 + Number(ms)
+  return Number.isSafeInteger(milliseconds) ? milliseconds / 1000 : null
 }
 
 export function generateSRT(subtitles: SubtitleEntry[]): string {
@@ -128,11 +129,12 @@ export function parseSRT(srt: string): SubtitleEntry[] {
     if (lines.length < 3) continue
 
     const timeLine = lines[1]
-    const timeMatch = timeLine.match(/^([\d:,.]+)\s*-->\s*([\d:,.]+)/)
+    const timeMatch = timeLine.match(/^([\d:,.]+)\s*-->\s*([\d:,.]+)(?=\s|$)/)
     if (!timeMatch) continue
 
     const start = parseSRTTime(timeMatch[1])
     const end = parseSRTTime(timeMatch[2])
+    if (start === null || end === null || end < start) continue
     const text = lines.slice(2).join('\n').trim()
 
     if (text) {
