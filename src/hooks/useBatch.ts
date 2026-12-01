@@ -1,4 +1,5 @@
 import { useState, useCallback, useRef } from 'react'
+import { toast } from 'sonner'
 import type { InputMode, BatchItem, GlobalConfig } from '@/types/batch'
 import type { Plan } from '@/types'
 import { BATCH_LIMITS, generateId, parseCSV } from '@/lib/batch-utils'
@@ -23,6 +24,7 @@ export function useBatch(userPlan: Plan) {
   const [editValue, setEditValue] = useState('')
   const fileInputRef = useRef<HTMLInputElement>(null)
   const abortRef = useRef(false)
+  const csvReadId = useRef(0)
 
   const parseTextInput = useCallback(() => {
     const lines = textInput.trim().split('\n').filter(Boolean)
@@ -38,14 +40,19 @@ export function useBatch(userPlan: Plan) {
   }, [textInput, globalConfig.format, globalConfig.quality, maxItems])
 
   const handleCSVUpload = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0]
       if (!file) return
-      const reader = new FileReader()
-      reader.onload = (ev) => {
-        const text = ev.target?.result
-        if (typeof text !== 'string') return
+      e.target.value = ''
+      const readId = ++csvReadId.current
+      try {
+        const text = await file.text()
+        if (readId !== csvReadId.current) return
         const parsed = parseCSV(text)
+        if (!parsed.length) {
+          toast.error('Le fichier CSV ne contient aucun sujet.')
+          return
+        }
         const newItems: BatchItem[] = parsed.slice(0, maxItems).map((p) => ({
           id: generateId(),
           topic: p.topic ?? '',
@@ -55,9 +62,13 @@ export function useBatch(userPlan: Plan) {
           status: 'pending' as const,
         }))
         setItems(newItems)
+      } catch (error) {
+        if (readId !== csvReadId.current) return
+        const message = error instanceof Error && error.message.startsWith('Ligne ')
+          ? error.message
+          : 'Vérifiez la lisibilité du fichier, ses guillemets et ses colonnes.'
+        toast.error(`Import CSV impossible. ${message}`)
       }
-      reader.readAsText(file)
-      e.target.value = ''
     },
     [globalConfig.format, globalConfig.quality, maxItems]
   )
