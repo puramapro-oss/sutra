@@ -24,8 +24,10 @@ export const QUALITIES: { value: '720p' | '1080p' | '4k'; label: string; minPlan
 
 export const PLAN_ORDER: Plan[] = ['free', 'starter', 'creator', 'empire', 'enterprise', 'admin']
 
-export function planAtLeast(userPlan: Plan, minPlan: Plan): boolean {
-  return PLAN_ORDER.indexOf(userPlan) >= PLAN_ORDER.indexOf(minPlan)
+export function planAtLeast(userPlan: string, minPlan: string): boolean {
+  const requiredRank = PLAN_ORDER.findIndex(plan => plan === minPlan)
+  const currentRank = PLAN_ORDER.findIndex(plan => plan === userPlan)
+  return requiredRank >= 0 && currentRank >= requiredRank
 }
 
 export function generateId(): string {
