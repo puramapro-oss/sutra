@@ -5,6 +5,8 @@ let authenticated = true
 let authError = false
 let authFailure = false
 let translationCalls = 0
+let translationReply: string
+let translationPrompt: string
 
 globalThis.fetch = async () => { throw new Error('UNEXPECTED_NETWORK') }
 
@@ -25,9 +27,10 @@ mock.module('../src/lib/supabase-server.ts', {
 })
 mock.module('../src/lib/claude.ts', {
   namedExports: {
-    askClaude: async () => {
+    askClaude: async (prompt: string) => {
       translationCalls++
-      return 'Hello world.'
+      translationPrompt = prompt
+      return translationReply
     },
   },
 })
@@ -44,6 +47,8 @@ beforeEach(() => {
   authError = false
   authFailure = false
   translationCalls = 0
+  translationReply = JSON.stringify([{ id: 1, text: 'Hello world.' }])
+  translationPrompt = ''
 })
 
 const request = (body: string) => new Request('https://subtitle-test.invalid/api/subtitles', {
@@ -426,5 +431,50 @@ for (const [name, handler] of [['export', exportSubtitles], ['translate', transl
     })))
     assert.equal(response.status, 200)
     assert.equal(translationCalls, name === 'translate' ? 1 : 0)
+  })
+}
+
+const sourceCues: Cue[] = [
+  { text: '1. Introduction\nDeuxième ligne', start: 1.125, end: 3.5 },
+  { text: 'Suite.', start: 4.25, end: 6.75 },
+]
+
+test('translation preserves cue identities, meaningful numbers, multiple lines and original timings', async () => {
+  translationReply = JSON.stringify([
+    { id: 2, text: 'Next.' }, { id: 1, text: '1. Introduction\nSecond line' },
+  ])
+  const response = await translateSubtitles(request(JSON.stringify({ subtitles: sourceCues, targetLang: 'en' })))
+  assert.equal(response.status, 200)
+  const result = await response.json()
+  const expected = [
+    { ...sourceCues[0], text: '1. Introduction\nSecond line' },
+    { ...sourceCues[1], text: 'Next.' },
+  ]
+  assert.deepEqual(result.subtitles, expected)
+  assert.deepEqual(parseSRT(result.srt), expected)
+  assert.deepEqual(JSON.parse(translationPrompt).subtitles, sourceCues.map(({ text }, i) => ({ id: i + 1, text })))
+  assert.equal(translationCalls, 1)
+})
+
+for (const [name, reply] of [
+  ['one text line for two cues', 'Hello.'],
+  ['truncated JSON', '[{"id":1'],
+  ['missing cue', '[{"id":1,"text":"Hello."}]'],
+  ['extra cue', '[{"id":1,"text":"A"},{"id":2,"text":"B"},{"id":3,"text":"C"}]'],
+  ['repeated ID', '[{"id":1,"text":"A"},{"id":1,"text":"B"}]'],
+  ['unknown ID', '[{"id":1,"text":"A"},{"id":3,"text":"B"}]'],
+  ['blank text', '[{"id":1,"text":"  "},{"id":2,"text":"B"}]'],
+  ['invalid ID', '[{"id":"1","text":"A"},{"id":2,"text":"B"}]'],
+] as const) {
+  test(`incomplete or malformed translations produce no mixed-language export: ${name}`, async () => {
+    translationReply = reply
+    for (const response of [
+      await submit({ narration: 'Un. Deux.', duration: 3, style: 'karaoke', targetLang: 'en' }),
+      await translateSubtitles(request(JSON.stringify({ subtitles: sourceCues, targetLang: 'en' }))),
+    ]) {
+      assert.equal(response.status, 502)
+      assert.deepEqual(Object.keys(await response.json()), ['error'])
+    }
+    assert.equal(translationCalls, 2)
   })
 }
