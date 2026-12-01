@@ -1,6 +1,15 @@
 import Stripe from 'stripe'
+import { requireEnv } from '@/lib/env'
 
-export const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+let cachedClient: { key: string; stripe: Stripe } | undefined
+
+export function getStripe(): Stripe {
+  const key = requireEnv('STRIPE_SECRET_KEY', 'opérations Stripe')
+  if (cachedClient?.key !== key) {
+    cachedClient = { key, stripe: new Stripe(key) }
+  }
+  return cachedClient.stripe
+}
 
 export const STRIPE_PLANS = {
   starter: {
@@ -36,7 +45,7 @@ export async function createCheckoutSession(params: {
 }): Promise<string> {
   const hasDiscount = Boolean(params.discountCoupon)
 
-  const session = await stripe.checkout.sessions.create({
+  const session = await getStripe().checkout.sessions.create({
     mode: 'subscription',
     payment_method_types: ['card'],
     ...(hasDiscount
@@ -69,7 +78,7 @@ export async function createCheckoutSession(params: {
 }
 
 export async function createPortalSession(customerId: string): Promise<string> {
-  const session = await stripe.billingPortal.sessions.create({
+  const session = await getStripe().billingPortal.sessions.create({
     customer: customerId,
     return_url: `${process.env.NEXT_PUBLIC_APP_URL}/settings`,
   })

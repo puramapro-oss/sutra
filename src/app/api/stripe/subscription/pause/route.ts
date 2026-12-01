@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { stripe } from '@/lib/stripe'
+import { getStripe } from '@/lib/stripe'
 import { createServerClient } from '@/lib/supabase-server'
 import { createServiceClient } from '@/lib/supabase'
 import { logActivity } from '@/lib/logger'
@@ -24,7 +24,7 @@ export async function POST() {
   const resumeAt = Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60
 
   try {
-    await stripe.subscriptions.update(profile.stripe_subscription_id, {
+    await getStripe().subscriptions.update(profile.stripe_subscription_id, {
       pause_collection: { behavior: 'void', resumes_at: resumeAt },
     })
   } catch (err) {

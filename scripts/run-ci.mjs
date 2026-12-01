@@ -24,6 +24,7 @@ const nodeTests = [
   'scripts/test-dependency-security-20261109.mjs',
   'scripts/test-development-dependency-security.mjs',
   'scripts/test-admin-stats-routes-20261109.mts',
+  'scripts/test-stripe-configuration.mts',
   'scripts/test-ui-honesty-20261109.mts',
   'scripts/test-page-loaders-20261109.mjs',
   'qa/t04-closure-79cd-20261020/music-contracts.test.mts',

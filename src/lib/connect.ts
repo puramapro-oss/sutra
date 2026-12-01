@@ -1,4 +1,4 @@
-import { stripe } from '@/lib/stripe'
+import { getStripe } from '@/lib/stripe'
 import { createServiceClient } from '@/lib/supabase'
 import type Stripe from 'stripe'
 import type {
@@ -55,7 +55,7 @@ export async function ensureConnectAccount(
   // Depuis 2024, Stripe exige `controller` XOR `type` (mutuellement exclusifs).
   // Pour Embedded Components V4.1, on utilise `controller` qui définit un
   // comportement équivalent à Express (pas de dashboard Stripe visible user).
-  const account = await stripe.accounts.create({
+  const account = await getStripe().accounts.create({
     country: 'FR',
     email,
     // card_payments requis par Stripe quand losses.payments='stripe'. Inutilisé
@@ -109,7 +109,7 @@ export async function createAccountSession(stripeAccountId: string): Promise<{
   clientSecret: string
   expiresAt: number
 }> {
-  const session = await stripe.accountSessions.create({
+  const session = await getStripe().accountSessions.create({
     account: stripeAccountId,
     components: {
       account_onboarding: { enabled: true },
@@ -136,7 +136,7 @@ export async function createAccountSession(stripeAccountId: string): Promise<{
  * Appelé par le webhook account.updated et éventuellement en sanity-check.
  */
 export async function syncAccountStatus(stripeAccountId: string): Promise<ConnectAccountRow> {
-  const account = await stripe.accounts.retrieve(stripeAccountId)
+  const account = await getStripe().accounts.retrieve(stripeAccountId)
   return upsertAccountFromStripe(account)
 }
 
@@ -206,7 +206,7 @@ export async function createPayoutToConnect(params: {
   }
   const amountCents = Math.round(amountEur * 100)
 
-  const transfer = await stripe.transfers.create({
+  const transfer = await getStripe().transfers.create({
     amount: amountCents,
     currency: 'eur',
     destination: stripeAccountId,
