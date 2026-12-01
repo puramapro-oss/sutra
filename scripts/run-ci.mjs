@@ -24,6 +24,7 @@ const nodeTests = [
   'scripts/test-dependency-security-20261109.mjs',
   'scripts/test-development-dependency-security.mjs',
   'scripts/test-admin-stats-routes-20261109.mts',
+  'scripts/test-stripe-configuration.mts',
   'scripts/test-ui-honesty-20261109.mts',
   'scripts/test-page-loaders-20261109.mjs',
   'qa/t04-closure-79cd-20261020/music-contracts.test.mts',
@@ -133,7 +134,11 @@ const profiles = {
   quality: [
     ['typecheck', ['node_modules/typescript/bin/tsc', '--noEmit', '--incremental', 'false']],
     ['lint', ['node_modules/eslint/bin/eslint.js', '.']],
-    ['build', ['node_modules/next/dist/bin/next', 'build', '--webpack']],
+    ['build', ['node_modules/next/dist/bin/next', 'build', '--webpack'], {
+      // The build must import server routes without credentials to external services.
+      STRIPE_SECRET_KEY: undefined, RESEND_API_KEY: undefined, SUPABASE_SERVICE_ROLE_KEY: undefined,
+      RUNPOD_API_KEY: undefined, ELEVENLABS_API_KEY: undefined, SUNO_API_KEY: undefined,
+    }],
   ],
 }
 if (!Object.hasOwn(profiles, profile)) throw new Error('Usage: node scripts/run-ci.mjs contracts|media|quality|browser|browser-recovery|browser-social|browser-cinema|cinema-blender|browser-profiles|editor|legacy|legacy-regressions')

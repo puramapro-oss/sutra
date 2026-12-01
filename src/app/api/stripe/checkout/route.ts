@@ -1,8 +1,9 @@
+import { MissingEnvError } from '@/lib/env'
 import { NextResponse } from 'next/server'
 import { cookies } from 'next/headers'
 import { z } from 'zod'
 import { createServerClient } from '@/lib/supabase-server'
-import { createCheckoutSession } from '@/lib/stripe'
+import { createCheckoutSession, getStripe } from '@/lib/stripe'
 import { createServiceClient } from '@/lib/supabase'
 
 const checkoutSchema = z.object({
@@ -41,6 +42,9 @@ export async function POST(req: Request) {
     }
 
     const { plan, billingPeriod, priceId, referralCode } = parsed.data
+
+    // Une configuration absente doit précéder toute attribution de promotion.
+    getStripe()
 
     const serviceClient = createServiceClient()
     const { data: profile } = await serviceClient
@@ -86,6 +90,9 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ url })
   } catch (err) {
+    if (err instanceof MissingEnvError && err.varName === 'STRIPE_SECRET_KEY') {
+      return NextResponse.json({ error: 'Service Stripe non configuré' }, { status: 503 })
+    }
     const message = err instanceof Error ? err.message : 'Erreur interne'
     return NextResponse.json({ error: 'Erreur creation checkout', details: message }, { status: 500 })
   }

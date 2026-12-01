@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
-import { stripe } from '@/lib/stripe'
+import { getStripe } from '@/lib/stripe'
+import { MissingEnvError } from '@/lib/env'
 import { dispatchStripeEvent } from '@/lib/stripe/webhook-dispatch'
 import type Stripe from 'stripe'
 
@@ -19,8 +20,11 @@ export async function POST(req: Request) {
 
     let event: Stripe.Event
     try {
-      event = stripe.webhooks.constructEvent(body, signature, webhookSecret)
-    } catch {
+      event = getStripe().webhooks.constructEvent(body, signature, webhookSecret)
+    } catch (error) {
+      if (error instanceof MissingEnvError) {
+        return NextResponse.json({ error: 'Service Stripe non configuré' }, { status: 503 })
+      }
       return NextResponse.json({ error: 'Signature invalide' }, { status: 400 })
     }
 

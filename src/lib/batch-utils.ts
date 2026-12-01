@@ -1,3 +1,4 @@
+import { parse } from 'csv-parse/browser/esm/sync'
 import type { Plan } from '@/types'
 import type { BatchItem } from '@/types/batch'
 
@@ -24,8 +25,10 @@ export const QUALITIES: { value: '720p' | '1080p' | '4k'; label: string; minPlan
 
 export const PLAN_ORDER: Plan[] = ['free', 'starter', 'creator', 'empire', 'enterprise', 'admin']
 
-export function planAtLeast(userPlan: Plan, minPlan: Plan): boolean {
-  return PLAN_ORDER.indexOf(userPlan) >= PLAN_ORDER.indexOf(minPlan)
+export function planAtLeast(userPlan: string, minPlan: string): boolean {
+  const requiredRank = PLAN_ORDER.findIndex(plan => plan === minPlan)
+  const currentRank = PLAN_ORDER.findIndex(plan => plan === userPlan)
+  return requiredRank >= 0 && currentRank >= requiredRank
 }
 
 export function generateId(): string {
@@ -33,17 +36,28 @@ export function generateId(): string {
 }
 
 export function parseCSV(text: string): Partial<BatchItem>[] {
-  const lines = text.trim().split('\n').filter(Boolean)
-  return lines.map((line) => {
-    const cols = line.split(',').map((c) => c.trim())
-    const item: Partial<BatchItem> = { topic: cols[0] ?? '' }
-    if (cols[1] && ['16:9', '9:16', '1:1'].includes(cols[1])) {
-      item.format = cols[1] as BatchItem['format']
-    }
-    if (cols[2] && ['720p', '1080p', '4k'].includes(cols[2])) {
-      item.quality = cols[2] as BatchItem['quality']
-    }
-    if (cols[3]) item.style = cols[3]
-    return item
+  const rows: string[][] = parse(text, {
+    bom: true,
+    trim: true,
+    skip_empty_lines: true,
+    relax_column_count: true,
   })
+  const items: Partial<BatchItem>[] = []
+  for (const [index, columns] of rows.entries()) {
+    const [topic, format, quality, style] = columns.map(value => value.trim())
+    if (columns.length > 4) {
+      throw new Error(`Ligne ${index + 1} : quatre colonnes maximum. Entourez de guillemets les champs contenant une virgule.`)
+    }
+    const isHeader = index === 0 && /^(sujet|topic)$/i.test(topic) && /^format$/i.test(format ?? '')
+      && /^(qualit[ée]|quality)$/i.test(quality ?? '') && /^style$/i.test(style ?? '')
+    if (isHeader || !topic) continue
+    const item: Partial<BatchItem> = { topic }
+    const selectedFormat = FORMATS.find(option => option.value === format)
+    const selectedQuality = QUALITIES.find(option => option.value === quality)
+    if (selectedFormat) item.format = selectedFormat.value
+    if (selectedQuality) item.quality = selectedQuality.value
+    if (style) item.style = style
+    items.push(item)
+  }
+  return items
 }

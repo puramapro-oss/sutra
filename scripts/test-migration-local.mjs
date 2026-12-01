@@ -59,9 +59,10 @@ await sq('create schema sutra')
 // voient sutra en premier, comme en production.
 await sq(`alter database ${setup.database} set search_path to sutra, public`)
 
-const pool = new pg.Pool({ connectionString: url, max: 4 })
-const q = (text, params) => pool.query(text, params)
-await q(`
+// Le seed, le backfill et les contrôles du quota partagent la même horloge
+// de transaction PostgreSQL, y compris si la suite démarre à minuit.
+await sq('begin')
+await sq(`
   create table sutra.videos (
     id uuid primary key default gen_random_uuid(),
     user_id uuid not null,
@@ -70,45 +71,51 @@ await q(`
   )
 `)
 
+const monthStart = "date_trunc('month', now())"
 const SEED_USERS = { a: randomUUID(), b: randomUUID() }
 // User A : 3 vidéos ce mois (dont 1 failed → ne compte pas) + 2 vidéos le mois
 // passé (ignorées : la limite est mensuelle). User B : 1 vidéo ce mois.
-await q(`insert into sutra.videos (user_id, status, created_at) values
+await sq(`insert into sutra.videos (user_id, status, created_at) values
   ($1, 'ready', now()),
-  ($1, 'ready', now() - interval '2 days'),
-  ($1, 'failed', now() - interval '1 day'),
-  ($1, 'ready', now() - interval '40 days'),
-  ($1, 'ready', now() - interval '50 days'),
-  ($2, 'ready', now() - interval '3 days')`, [SEED_USERS.a, SEED_USERS.b])
-await setup.end()
+  ($1, 'ready', ${monthStart}),
+  ($1, 'failed', ${monthStart}),
+  ($1, 'ready', ${monthStart} - interval '1 microsecond'),
+  ($1, 'ready', ${monthStart} - interval '1 month'),
+  ($2, 'ready', ${monthStart})`, [SEED_USERS.a, SEED_USERS.b])
 
 // ---------------------------------------------------------------------------
 // Phase B — application de la migration (fichier réel, inchangé)
 // ---------------------------------------------------------------------------
-await q(migrationSql)
+await sq(migrationSql)
 console.log('✓ migration v10 appliquée (search_path sutra, backfill exécuté)')
 
 // --- 8. Backfill : reprise du mois courant, pas de double comptage ----------
 {
-  const a = await q('select completed, reserved from video_quota_counters where user_id = $1', [SEED_USERS.a])
-  const b = await q('select completed from video_quota_counters where user_id = $1', [SEED_USERS.b])
+  const a = await sq('select completed, reserved from video_quota_counters where user_id = $1', [SEED_USERS.a])
+  const b = await sq('select completed from video_quota_counters where user_id = $1', [SEED_USERS.b])
   assert.equal(a.rows[0].completed, 2, 'user A : 2 prêtes ce mois (failed exclue, mois passé ignoré)')
   assert.equal(b.rows[0].completed, 1, 'user B : 1 ce mois')
 
   // Le quota en tient compte IMMÉDIATEMENT : limite 3, 2 déjà consommées →
   // exactement 1 nouvelle réservation possible.
-  const r1 = await q('select reserve_video_quota($1, 3) as ok', [SEED_USERS.a])
-  const r2 = await q('select reserve_video_quota($1, 3) as ok', [SEED_USERS.a])
+  const r1 = await sq('select reserve_video_quota($1, 3) as ok', [SEED_USERS.a])
+  const r2 = await sq('select reserve_video_quota($1, 3) as ok', [SEED_USERS.a])
   assert.equal(r1.rows[0].ok, true, '3e place (2 consommées + 1 réservée) accordée')
   assert.equal(r2.rows[0].ok, false, '4e place refusée : le mois commencé compte')
-  await q('select release_video_quota($1)', [SEED_USERS.a])
+  await sq('select release_video_quota($1)', [SEED_USERS.a])
   console.log('✓ backfill : consommations du mois reprises, quota immédiatement borné')
 }
 
+// La réservation doit être enregistrée dans la période peuplée par le seed.
+await sq('select reserve_video_quota($1, 10)', [SEED_USERS.b])
+await sq('commit')
+await setup.end()
+
+const pool = new pg.Pool({ connectionString: url, max: 4 })
+const q = (text, params) => pool.query(text, params)
+
 // --- 9. Rejouabilité : ré-appliquer ne double pas, ne touche pas au vivant --
 {
-  // Une réservation EN COURS doit survivre au re-run.
-  await q('select reserve_video_quota($1, 10)', [SEED_USERS.b])
   await q(migrationSql) // ré-application complète
   const a = await q('select completed, reserved from video_quota_counters where user_id = $1', [SEED_USERS.a])
   assert.equal(a.rows[0].completed, 2, 're-run : completed INCHANGÉ (pas de double comptage)')

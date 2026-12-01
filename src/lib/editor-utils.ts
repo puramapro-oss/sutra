@@ -4,10 +4,4 @@ export function formatTime(seconds: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`
 }
 
-export function canUseQuality(
-  currentPlan: string,
-  minPlan: string
-): boolean {
-  const order = ['free', 'starter', 'creator', 'empire', 'admin']
-  return order.indexOf(currentPlan) >= order.indexOf(minPlan)
-}
+export { planAtLeast as canUseQuality } from './batch-utils.ts'

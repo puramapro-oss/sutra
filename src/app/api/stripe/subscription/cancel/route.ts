@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
-import { stripe } from '@/lib/stripe'
+import { getStripe } from '@/lib/stripe'
 import { createServerClient } from '@/lib/supabase-server'
 import { createServiceClient } from '@/lib/supabase'
 import { logActivity } from '@/lib/logger'
@@ -32,7 +32,7 @@ export async function POST(req: Request) {
 
   let periodEnd: number | null = null
   try {
-    const updated = await stripe.subscriptions.update(profile.stripe_subscription_id, {
+    const updated = await getStripe().subscriptions.update(profile.stripe_subscription_id, {
       cancel_at_period_end: true,
       metadata: { cancel_reason: parsed.data.reason },
     })
