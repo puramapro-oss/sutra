@@ -1,5 +1,6 @@
 import type { SubtitleEntry } from '@/types'
 import { askClaude } from '@/lib/claude'
+import { z } from 'zod'
 
 // ─── Types ───────────────────────────────────────────────────────────
 
@@ -99,11 +100,12 @@ function formatSRTTime(seconds: number): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(ms).padStart(3, '0')}`
 }
 
-function parseSRTTime(time: string): number {
-  const match = time.trim().match(/^(\d{2}):(\d{2}):(\d{2})[,.](\d{3})$/)
-  if (!match) return 0
+function parseSRTTime(time: string): number | null {
+  const match = time.match(/^(\d{2,}):([0-5]\d):([0-5]\d)[,.](\d{3})$/)
+  if (!match) return null
   const [, h, m, s, ms] = match
-  return parseInt(h) * 3600 + parseInt(m) * 60 + parseInt(s) + parseInt(ms) / 1000
+  const milliseconds = ((Number(h) * 60 + Number(m)) * 60 + Number(s)) * 1000 + Number(ms)
+  return Number.isSafeInteger(milliseconds) ? milliseconds / 1000 : null
 }
 
 export function generateSRT(subtitles: SubtitleEntry[]): string {
@@ -128,11 +130,12 @@ export function parseSRT(srt: string): SubtitleEntry[] {
     if (lines.length < 3) continue
 
     const timeLine = lines[1]
-    const timeMatch = timeLine.match(/^([\d:,.]+)\s*-->\s*([\d:,.]+)/)
+    const timeMatch = timeLine.match(/^([\d:,.]+)\s*-->\s*([\d:,.]+)(?=\s|$)/)
     if (!timeMatch) continue
 
     const start = parseSRTTime(timeMatch[1])
     const end = parseSRTTime(timeMatch[2])
+    if (start === null || end === null || end < start) continue
     const text = lines.slice(2).join('\n').trim()
 
     if (text) {
@@ -145,6 +148,17 @@ export function parseSRT(srt: string): SubtitleEntry[] {
 
 // ─── Translation ─────────────────────────────────────────────────────
 
+export class SubtitleTranslationError extends Error {
+  constructor() {
+    super('La traduction reçue est incomplète ou illisible.')
+  }
+}
+
+const translatedCueSchema = z.object({
+  id: z.number().int().positive(),
+  text: z.string().trim().min(1),
+})
+
 export async function translateSubtitles(
   subtitles: SubtitleEntry[],
   targetLang: string,
@@ -152,24 +166,29 @@ export async function translateSubtitles(
 ): Promise<SubtitleEntry[]> {
   if (subtitles.length === 0) return []
 
-  const textsToTranslate = subtitles.map((s) => s.text)
+  const prompt = JSON.stringify({
+    targetLanguage: targetLang,
+    subtitles: subtitles.map(({ text }, i) => ({ id: i + 1, text })),
+  })
+  const result = await askClaude(prompt, {
+    system: 'Traduis chaque sous-titre dans targetLanguage. Renvoie uniquement un tableau JSON d’objets { "id": 1, "text": "traduction" }. Conserve chaque id exactement une fois, les retours à la ligne utiles et les nombres du texte.',
+    userId,
+  })
 
-  const prompt = `Traduis ces sous-titres en ${targetLang}. Garde exactement le meme nombre de lignes. Reponds UNIQUEMENT avec les traductions, une par ligne, sans numerotation ni prefixe.
-
-${textsToTranslate.map((t, i) => `${i + 1}. ${t}`).join('\n')}`
-
-  const result = await askClaude(prompt, { system: `Tu es un traducteur professionnel. Traduis fidèlement chaque ligne en ${targetLang}. Reponds uniquement avec les traductions, une par ligne.`, userId })
-
-  const translatedLines = result
-    .trim()
-    .split('\n')
-    .map((line) => line.replace(/^\d+\.\s*/, '').trim())
-    .filter((line) => line.length > 0)
-
-  return subtitles.map((entry, index) => ({
-    ...entry,
-    text: translatedLines[index] ?? entry.text,
-  }))
+  let value: unknown
+  try {
+    value = JSON.parse(result)
+  } catch {
+    throw new SubtitleTranslationError()
+  }
+  const parsed = z.array(translatedCueSchema).length(subtitles.length).safeParse(value)
+  if (!parsed.success) throw new SubtitleTranslationError()
+  const translations = new Map(parsed.data.map(({ id, text }) => [id, text]))
+  return subtitles.map((cue, i) => {
+    const text = translations.get(i + 1)
+    if (text === undefined) throw new SubtitleTranslationError()
+    return { ...cue, text }
+  })
 }
 
 // ─── Auto Generation ─────────────────────────────────────────────────

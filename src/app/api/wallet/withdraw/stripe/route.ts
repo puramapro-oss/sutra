@@ -1,3 +1,5 @@
+import { MissingEnvError } from '@/lib/env'
+import { getStripe } from '@/lib/stripe'
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { createServerClient } from '@/lib/supabase-server'
@@ -88,6 +90,9 @@ export async function POST(req: Request): Promise<Response> {
         { status: 400 },
       )
     }
+
+    // Vérifier la configuration avant de réserver ou débiter le solde.
+    getStripe()
 
     // 1. Compte Connect existe + payouts actifs ?
     const connectAccount = await getConnectAccountByUserId(user.id)
@@ -226,6 +231,9 @@ export async function POST(req: Request): Promise<Response> {
       principalAfter: debit.principal_after,
     })
   } catch (err) {
+    if (err instanceof MissingEnvError && err.varName === 'STRIPE_SECRET_KEY') {
+      return NextResponse.json({ error: 'Service Stripe non configuré' }, { status: 503 })
+    }
     const message = err instanceof Error ? err.message : 'Erreur interne'
     return NextResponse.json(
       { error: `Erreur retrait : ${message}`, code: 'internal' },

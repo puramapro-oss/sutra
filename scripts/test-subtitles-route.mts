@@ -5,6 +5,8 @@ let authenticated = true
 let authError = false
 let authFailure = false
 let translationCalls = 0
+let translationReply: string
+let translationPrompt: string
 
 globalThis.fetch = async () => { throw new Error('UNEXPECTED_NETWORK') }
 
@@ -25,9 +27,10 @@ mock.module('../src/lib/supabase-server.ts', {
 })
 mock.module('../src/lib/claude.ts', {
   namedExports: {
-    askClaude: async () => {
+    askClaude: async (prompt: string) => {
       translationCalls++
-      return 'Hello world.'
+      translationPrompt = prompt
+      return translationReply
     },
   },
 })
@@ -36,6 +39,7 @@ mock.module('../src/lib/claude.ts', {
 // Only authentication and the external translation boundary are synthetic.
 const { POST } = await import('../src/app/api/subtitles/route.ts')
 const { POST: exportSubtitles } = await import('../src/app/api/subtitles/export/route.ts')
+const { POST: translateSubtitles } = await import('../src/app/api/subtitles/translate/route.ts')
 const { parseSRT } = await import('../src/lib/subtitles.ts')
 
 beforeEach(() => {
@@ -43,6 +47,8 @@ beforeEach(() => {
   authError = false
   authFailure = false
   translationCalls = 0
+  translationReply = JSON.stringify([{ id: 1, text: 'Hello world.' }])
+  translationPrompt = ''
 })
 
 const request = (body: string) => new Request('https://subtitle-test.invalid/api/subtitles', {
@@ -388,3 +394,87 @@ test('a Windows SRT import can be exported without merging cues or changing thei
   assert.equal(await response.text(), importedSRT)
   assert.equal(translationCalls, 0)
 })
+
+test('exported timestamps over 99 hours survive SRT import', async () => {
+  const cue = { text: 'Fin du montage.', start: 359999.999, end: 360000.001 }
+  const response = await exportSubtitles(request(JSON.stringify({ subtitles: [cue] })))
+  assert.equal(response.status, 200)
+  assert.deepEqual(parseSRT(await response.text()), [cue])
+})
+
+test('invalid SRT times are skipped and a genuine zero is preserved', () => {
+  const cues = parseSRT([
+    '1\n00:00:00,000 --> 00:00:01,000\nDébut.',
+    '2\n1 --> 00:00:02,000\nAbsent.',
+    '3\n00:70:00,000 --> 01:11:00,000\nAbsent.',
+    '4\n00:00:02,000 --> 00:00:01,000\nAbsent.',
+  ].join('\n\n'))
+  assert.deepEqual(cues, [{ text: 'Début.', start: 0, end: 1 }])
+})
+
+for (const [name, handler] of [['export', exportSubtitles], ['translate', translateSubtitles]] as const) {
+  test(`${name} rejects malformed subtitle requests before producing output or translating`, async () => {
+    const validCue = { text: 'Bonjour.', start: 0, end: 1 }
+    const invalidCues = [null, {}, { ...validCue, end: '1' }, { ...validCue, start: -1 },
+      { ...validCue, end: -1 }, { ...validCue, start: 2 }, { ...validCue, end: 1e20 }, { ...validCue, text: ' ' }]
+    for (const body of ['null', '{', ...invalidCues.map(cue =>
+      JSON.stringify({ subtitles: [validCue, cue], targetLang: 'en' }))]) {
+      const response = await handler(request(body))
+      assert.equal(response.status, 400, body)
+      assert.equal(translationCalls, 0)
+    }
+  })
+
+  test(`${name} preserves the existing zero-length cue supported by SRT rounding`, async () => {
+    const response = await handler(request(JSON.stringify({
+      subtitles: [{ text: 'Bonjour.', start: 0, end: 0 }], targetLang: 'en',
+    })))
+    assert.equal(response.status, 200)
+    assert.equal(translationCalls, name === 'translate' ? 1 : 0)
+  })
+}
+
+const sourceCues: Cue[] = [
+  { text: '1. Introduction\nDeuxième ligne', start: 1.125, end: 3.5 },
+  { text: 'Suite.', start: 4.25, end: 6.75 },
+]
+
+test('translation preserves cue identities, meaningful numbers, multiple lines and original timings', async () => {
+  translationReply = JSON.stringify([
+    { id: 2, text: 'Next.' }, { id: 1, text: '1. Introduction\nSecond line' },
+  ])
+  const response = await translateSubtitles(request(JSON.stringify({ subtitles: sourceCues, targetLang: 'en' })))
+  assert.equal(response.status, 200)
+  const result = await response.json()
+  const expected = [
+    { ...sourceCues[0], text: '1. Introduction\nSecond line' },
+    { ...sourceCues[1], text: 'Next.' },
+  ]
+  assert.deepEqual(result.subtitles, expected)
+  assert.deepEqual(parseSRT(result.srt), expected)
+  assert.deepEqual(JSON.parse(translationPrompt).subtitles, sourceCues.map(({ text }, i) => ({ id: i + 1, text })))
+  assert.equal(translationCalls, 1)
+})
+
+for (const [name, reply] of [
+  ['one text line for two cues', 'Hello.'],
+  ['truncated JSON', '[{"id":1'],
+  ['missing cue', '[{"id":1,"text":"Hello."}]'],
+  ['extra cue', '[{"id":1,"text":"A"},{"id":2,"text":"B"},{"id":3,"text":"C"}]'],
+  ['repeated ID', '[{"id":1,"text":"A"},{"id":1,"text":"B"}]'],
+  ['unknown ID', '[{"id":1,"text":"A"},{"id":3,"text":"B"}]'],
+  ['blank text', '[{"id":1,"text":"  "},{"id":2,"text":"B"}]'],
+  ['invalid ID', '[{"id":"1","text":"A"},{"id":2,"text":"B"}]'],
+] as const) {
+  test(`incomplete or malformed translations produce no mixed-language export: ${name}`, async () => {
+    translationReply = reply
+    for (const response of [
+      await submit({ narration: 'Un. Deux.', duration: 3, style: 'karaoke', targetLang: 'en' }),
+      await translateSubtitles(request(JSON.stringify({ subtitles: sourceCues, targetLang: 'en' }))),
+    ]) {
+      assert.equal(response.status, 502)
+      assert.deepEqual(Object.keys(await response.json()), ['error'])
+    }
+    assert.equal(translationCalls, 2)
+  })
+}

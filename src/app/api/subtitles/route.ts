@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { createServerClient } from '@/lib/supabase-server'
 import {
   autoGenerateSubtitles,
+  SubtitleTranslationError,
   translateSubtitles,
   generateSRT,
 } from '@/lib/subtitles'
@@ -55,6 +56,6 @@ export async function POST(req: Request) {
     return NextResponse.json({ subtitles, srt })
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Erreur lors de la generation des sous-titres'
-    return NextResponse.json({ error: message }, { status: 500 })
+    return NextResponse.json({ error: message }, { status: error instanceof SubtitleTranslationError ? 502 : 500 })
   }
 }
