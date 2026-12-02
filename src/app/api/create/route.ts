@@ -2,7 +2,7 @@ import { submissionIdentity, submitVideoJob, submissionErrorStatus } from '@/lib
 import { randomUUID } from 'node:crypto'
 import { runVideoJob } from '@/lib/video-worker'
 import { NextResponse } from 'next/server'
-import { createServerClient } from '@/lib/supabase-server'
+import { videoRequestUser } from '@/lib/video-request-user'
 import { createServiceClient } from '@/lib/supabase'
 import { createVideoSchema, manualScriptSchema } from '@/lib/validators'
 import { clampQualityToPlan } from '@/lib/ltx-utils'
@@ -25,9 +25,8 @@ export async function POST(req: Request) {
   let jobId: string | null = null
   let submissionAttempted = false
   try {
-    const supabase = await createServerClient()
-    const { data: { user }, error: authError } = await supabase.auth.getUser()
-    if (authError || !user) return NextResponse.json({ error: 'Non autorise' }, { status: 401 })
+    const user = await videoRequestUser(req)
+    if (!user) return NextResponse.json({ error: 'Non autorise' }, { status: 401 })
 
     const parsed = createVideoSchema.safeParse(await req.json())
     if (!parsed.success) {

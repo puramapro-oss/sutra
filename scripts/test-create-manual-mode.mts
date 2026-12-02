@@ -258,3 +258,33 @@ for (const [label, script] of invalid.filter(([label]) => label !== 'over 20000 
     assert.equal(serviceClients, 0)
   })
 }
+
+test('the native batch request enters the existing queue only for an active verified account', async () => {
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://identity.fixture.invalid'
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'fixture-anon'
+  let revoked = false
+  const capture = mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init)
+    assert.equal(new URL(req.url).origin, 'https://identity.fixture.invalid')
+    assert.equal(req.headers.get('authorization'), 'Bearer native-fixture')
+    if (new URL(req.url).pathname === '/auth/v1/user') return Response.json({ id: USER })
+    assert.equal(new URL(req.url).pathname, '/rest/v1/profiles')
+    return Response.json([{ id: USER, subscription_status: 'active', access_revoked_at: revoked ? '2026-01-01' : null }])
+  })
+  const create = () => new Request('https://sutra.fixture.invalid/api/create', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer native-fixture' },
+    body: JSON.stringify({ topic: 'Sujet mobile', niche: 'science', voice: 'narration' }),
+  })
+  try {
+    const submitted = await POST(create())
+    assert.equal(submitted.status, 202)
+    assert.equal((await submitted.json()).jobId, JOB)
+    assert.equal(submittedInput?.userId, USER)
+    assert.equal(submittedInput?.topic, 'Sujet mobile')
+    assert.equal(submissions, 1)
+    revoked = true
+    const denied = await POST(create())
+    assert.equal(denied.status, 401)
+    assert.equal(submissions, 1)
+  } finally { capture.mock.restore() }
+})
