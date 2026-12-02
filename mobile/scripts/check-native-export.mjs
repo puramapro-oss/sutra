@@ -10,6 +10,6 @@ assert.ok(bundle.endsWith('.hbc'), 'Expected a compiled Hermes bundle')
 const bytes = readFileSync(join(directory, bundle))
 
 // These keys are registered by Expo Router in the shipped bundle.
-for (const route of ['./(auth)/login.tsx', './(tabs)/dashboard.tsx', './editor/index.tsx']) {
+for (const route of ['./(auth)/login.tsx', './(tabs)/dashboard.tsx', './editor/index.tsx', './batch/index.tsx']) {
   assert.ok(bytes.includes(route), `Missing ${platform} route: ${route}`)
 }

@@ -11,7 +11,7 @@ const heapOptions = ciHeapOptions(process.env.SUTRA_CI_HEAP_MB)
 const nodeTests = [
   'scripts/test-email-sequences.mts',
   'scripts/test-email-preferences.mts',
-  'scripts/test-subtitles-route.mts',
+  'scripts/test-subtitles-route.mts', 'scripts/test-mobile-batch.mts',
   'scripts/test-cinema-project.mts', 'scripts/test-higgsfield-contracts.mts',
   'scripts/test-create-manual-mode.mts',
   'scripts/test-batch-csv.mjs', 'scripts/test-editor-export-quality.mjs',

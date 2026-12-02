@@ -1,13 +1,12 @@
 import { NextResponse } from 'next/server'
-import { createServerClient } from '@/lib/supabase-server'
+import { videoRequestUser } from '@/lib/video-request-user'
 import { createServiceClient } from '@/lib/supabase'
 
-export async function GET(_req: Request, { params }: { params: Promise<{ jobId: string }> }) {
+export async function GET(req: Request, { params }: { params: Promise<{ jobId: string }> }) {
   try {
     const { jobId } = await params
-    const session = await createServerClient()
-    const { data: { user }, error: authError } = await session.auth.getUser()
-    if (authError || !user) return NextResponse.json({ error: 'Non autorise' }, { status: 401 })
+    const user = await videoRequestUser(req)
+    if (!user) return NextResponse.json({ error: 'Non autorise' }, { status: 401 })
     if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(jobId)) {
       return NextResponse.json({ error: 'Job ID invalide' }, { status: 400 })
     }

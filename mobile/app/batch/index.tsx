@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -10,6 +10,8 @@ import { useRouter } from "expo-router";
 import { TouchableOpacity } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
+import { readBatchReceipt, submitBatchTopics, type BatchResult } from "../../lib/batch";
+import { useAuthStore } from "../../lib/store";
 import { apiFetch } from "../../lib/api";
 import { NICHES, VOICES, THEME } from "../../lib/constants";
 import { Card, Button, Input, Badge } from "../../components/ui";
@@ -20,14 +22,23 @@ interface BatchTopic {
 }
 
 export default function BatchScreen() {
+  const owner = useAuthStore(state => state.user?.id);
+  return <BatchForm key={owner ?? "anonymous"} owner={owner} />;
+}
+
+const labels = { queued: "En file", processing: "En cours", done: "Terminée", failed: "Échec", unconfirmed: "À vérifier", unsent: "Non envoyée" };
+
+function BatchForm({ owner }: { owner?: string }) {
   const router = useRouter();
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => active.current?.abort(), []);
   const [topics, setTopics] = useState<BatchTopic[]>([
     { id: "1", topic: "" },
   ]);
   const [niche, setNiche] = useState<string>(NICHES[0]);
   const [voice, setVoice] = useState<string>(VOICES[0].id);
   const [generating, setGenerating] = useState(false);
-  const [results, setResults] = useState<Array<{ topic: string; status: string; video_id?: string }> | null>(null);
+  const [results, setResults] = useState<BatchResult[] | null>(null);
 
   const addTopic = () => {
     if (topics.length >= 10) {
@@ -55,22 +66,42 @@ export default function BatchScreen() {
       return;
     }
 
+    if (validTopics.some(t => t.topic.trim().length < 3 || t.topic.trim().length > 500)) {
+      Alert.alert("Sujet invalide", "Chaque sujet doit contenir entre 3 et 500 caractères.");
+      return;
+    }
+    if (!owner || active.current) return;
+    const request = new AbortController();
+    active.current = request;
     setGenerating(true);
     try {
-      const res = await apiFetch<{ results: Array<{ topic: string; status: string; video_id?: string }> }>("/api/batch", {
-        method: "POST",
-        body: {
-          topics: validTopics.map((t) => t.topic.trim()),
-          niche,
-          voice,
-        },
-      });
-      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      setResults(res.results);
-    } catch (err) {
-      Alert.alert("Erreur", err instanceof Error ? err.message : "Erreur lors de la generation batch.");
+      const rows = await submitBatchTopics(validTopics.map(t => t.topic.trim()), topic =>
+        apiFetch("/api/create", { method: "POST", body: { topic, niche, voice }, expectedUserId: owner, signal: request.signal })
+      );
+      if (!request.signal.aborted) setResults(rows);
     } finally {
-      setGenerating(false);
+      active.current = null;
+      if (!request.signal.aborted) setGenerating(false);
+    }
+  };
+
+  const refresh = async () => {
+    if (!results || !owner || active.current) return;
+    const request = new AbortController();
+    active.current = request;
+    setGenerating(true);
+    try {
+      const refreshed = await Promise.all(results.map(async row => {
+        if (!row.jobId || !["queued", "processing", "unconfirmed"].includes(row.status)) return row;
+        try {
+          const data = await apiFetch("/api/video/status/" + row.jobId, { expectedUserId: owner, signal: request.signal });
+          return readBatchReceipt(row.topic, data, row.jobId);
+        } catch { return { ...row, status: "unconfirmed" as const }; }
+      }));
+      if (!request.signal.aborted) setResults(refreshed);
+    } finally {
+      active.current = null;
+      if (!request.signal.aborted) setGenerating(false);
     }
   };
 
@@ -100,13 +131,16 @@ export default function BatchScreen() {
             <Card className="mb-4 p-4 items-center">
               <Text className="text-3xl mb-2">🎬</Text>
               <Text className="text-white font-sans-bold text-lg mb-1">
-                Batch lance !
+                Résultats du lot
               </Text>
               <Text className="text-white/60 font-sans text-sm text-center">
-                {results.filter((r) => r.status === "queued").length} videos en file d'attente
+                {results.filter(r => r.status === "done").length} terminées sur {results.length}
               </Text>
             </Card>
 
+            {results.some(row => row.status === "unconfirmed") && (
+              <Text className="text-white/70 text-sm mb-3">Vérifiez la bibliothèque avant de relancer une vidéo dont le résultat reste incertain.</Text>
+            )}
             {results.map((result, i) => (
               <Card key={i} className="mb-2">
                 <View className="flex-row items-center">
@@ -116,13 +150,16 @@ export default function BatchScreen() {
                   <View className="flex-1">
                     <Text className="text-white font-sans-medium" numberOfLines={1}>{result.topic}</Text>
                   </View>
-                  <Badge variant={result.status === "queued" ? "success" : "error"}>
-                    {result.status === "queued" ? "En file" : "Erreur"}
+                  <Badge variant={result.status === "done" ? "success" : result.status === "failed" ? "error" : "warning"}>
+                    {labels[result.status]}
                   </Badge>
                 </View>
               </Card>
             ))}
 
+            {results.some(row => row.jobId && ["queued", "processing", "unconfirmed"].includes(row.status)) && (
+              <Button onPress={refresh} disabled={generating} className="mt-4">Actualiser le suivi</Button>
+            )}
             <Button
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -135,6 +172,7 @@ export default function BatchScreen() {
             </Button>
             <Button
               variant="outline"
+              disabled={generating}
               onPress={() => {
                 setResults(null);
                 setTopics([{ id: "1", topic: "" }]);
@@ -243,6 +281,7 @@ export default function BatchScreen() {
 
             <Button
               onPress={handleGenerate}
+              disabled={!owner || generating}
               loading={generating}
               testID="launch-batch"
               icon={<Ionicons name="flash" size={18} color="#fff" />}

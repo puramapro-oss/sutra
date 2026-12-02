@@ -37,6 +37,6 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     detectSessionInUrl: Platform.OS === "web",
   },
   db: {
-    schema: "public",
+    schema: process.env.EXPO_PUBLIC_APP_SCHEMA || "public",
   },
 });

@@ -33,7 +33,7 @@ jobs:
           cache: npm
           cache-dependency-path: mobile/package-lock.json
       - run: npm ci --no-audit --no-fund
-      - run: node --test scripts/eas-project.test.cjs
+      - run: node --experimental-test-module-mocks --test scripts/eas-project.test.cjs scripts/batch-transport.test.mjs
       - run: npm exec -- tsc --noEmit
       - run: npm exec -- expo install --check
       - name: Export and check the native route registry
