@@ -14,6 +14,7 @@ const nodeTests = [
   'scripts/test-subtitles-route.mts',
   'scripts/test-cinema-project.mts', 'scripts/test-higgsfield-contracts.mts',
   'scripts/test-create-manual-mode.mts',
+  'scripts/test-batch-csv.mjs', 'scripts/test-editor-export-quality.mjs',
   'scripts/test-caption-timeline.mts',
   'scripts/test-storyboard-create-draft.mts', 'scripts/test-storyboard-exchange.mts',
   'scripts/test-storyboard-provider.mts', 'scripts/test-remotion-export.mts', 'scripts/test-otio-export.mts',
@@ -116,7 +117,7 @@ const profiles = {
   ],
   browser: [['browser', ['scripts/test-ui-isolated.mjs']]],
   'browser-recovery': [['browser-recovery', ['--import', 'tsx', '--test', '--test-concurrency=1',
-    'scripts/test-durable-hook-recovery.mjs', 'scripts/test-admin-users-recovery.mjs', 'scripts/test-email-preferences-ui.mjs']]],
+    'scripts/test-batch-receipts-ui.mjs', 'scripts/test-durable-hook-recovery.mjs', 'scripts/test-admin-users-recovery.mjs', 'scripts/test-email-preferences-ui.mjs']]],
   'browser-social': [
     ['browser-social', ['scripts/test-social-multi-account-ui.mjs']],
     ['browser-social-durable', ['scripts/test-social-durable-ui.mjs']],

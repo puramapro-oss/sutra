@@ -1,8 +1,9 @@
-import { useState, useCallback, useRef } from 'react'
+import { useState, useCallback, useEffect, useRef } from 'react'
 import { toast } from 'sonner'
 import type { InputMode, BatchItem, GlobalConfig } from '@/types/batch'
 import type { Plan } from '@/types'
 import { BATCH_LIMITS, generateId, parseCSV } from '@/lib/batch-utils'
+import { awaitGeneration } from '@/lib/generation-client'
 import { VOICE_STYLES, VIDEO_ENGINES } from '@/lib/constants'
 
 export function useBatch(userPlan: Plan) {
@@ -25,6 +26,12 @@ export function useBatch(userPlan: Plan) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const abortRef = useRef(false)
   const csvReadId = useRef(0)
+  const activeRequest = useRef<AbortController | null>(null)
+
+  useEffect(() => () => {
+    abortRef.current = true
+    activeRequest.current?.abort()
+  }, [])
 
   const parseTextInput = useCallback(() => {
     const lines = textInput.trim().split('\n').filter(Boolean)
@@ -107,7 +114,7 @@ export function useBatch(userPlan: Plan) {
 
   const processQueue = useCallback(async () => {
     const validItems = items.filter((it) => it.topic.trim() && it.status !== 'done')
-    if (validItems.length === 0) return
+    if (validItems.length === 0 || activeRequest.current) return
 
     setIsProcessing(true)
     setCompletedCount(0)
@@ -130,8 +137,13 @@ export function useBatch(userPlan: Plan) {
         )
       )
 
+      const request = new AbortController()
+      activeRequest.current = request
+      const deadline = setTimeout(() => request.abort(), 16 * 60_000)
       try {
+        const { signal } = request
         const res = await fetch('/api/create', {
+          signal,
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -145,32 +157,33 @@ export function useBatch(userPlan: Plan) {
           }),
         })
 
-        if (!res.ok) {
-          const err = await res.text().catch(() => 'Erreur serveur')
-          throw new Error(err)
-        }
-
-        const data = await res.json()
+        const videoId = await awaitGeneration(res, signal)
 
         setItems((prev) =>
           prev.map((it) =>
             it.id === item.id
-              ? { ...it, status: 'done' as const, videoId: data?.id ?? data?.videoId }
+              ? { ...it, status: 'done' as const, videoId }
               : it
           )
         )
         setCompletedCount((prev) => prev + 1)
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'Erreur inconnue'
+        if (request.signal.aborted && abortRef.current) break
+        const message = request.signal.aborted
+          ? 'Suivi expiré. Vérifiez la bibliothèque pour connaître le résultat.'
+          : err instanceof Error ? err.message : 'Erreur inconnue'
         setItems((prev) =>
           prev.map((it) =>
             it.id === item.id ? { ...it, status: 'error' as const, error: message } : it
           )
         )
         setCompletedCount((prev) => prev + 1)
+      } finally {
+        clearTimeout(deadline)
       }
     }
 
+    activeRequest.current = null
     setIsProcessing(false)
     setCurrentIndex(-1)
   }, [items, globalConfig.voice, globalConfig.engine])
