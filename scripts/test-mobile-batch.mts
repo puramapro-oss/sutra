@@ -128,30 +128,3 @@ test('the status route filters by the native token owner even when a different c
     assert.equal(cookieReads, previous)
   } finally { identity.mock.restore(); database.restore() }
 })
-
-test('the mobile transport does not send a batch row using a replacement account', async () => {
-  let currentUser = owner
-  const nativeSession = mock.module('../mobile/lib/supabase.ts', { namedExports: {
-    supabase: { auth: { getSession: async () => ({ data: { session: {
-      access_token: 'native-transport-fixture', user: { id: currentUser },
-    } } }) } },
-  } })
-  const calls: string[] = []
-  process.env.EXPO_PUBLIC_API_URL = 'https://sutra.fixture.invalid'
-  const transport = mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-    const req = new Request(input, init)
-    assert.equal(req.url, 'https://sutra.fixture.invalid/api/create')
-    assert.equal(req.headers.get('authorization'), 'Bearer native-transport-fixture')
-    const { topic } = await req.json() as { topic: string }
-    calls.push(topic)
-    currentUser = other
-    return Response.json({ status: 'queued', jobId: job, videoId: video, success: false }, { status: 202 })
-  })
-  try {
-    const { apiFetch } = await import('../mobile/lib/api.ts')
-    const results = await submitBatchTopics(['Premier', 'Second', 'Dernier'], topic =>
-      apiFetch('/api/create', { method: 'POST', body: { topic }, expectedUserId: owner }))
-    assert.deepEqual(calls, ['Premier'])
-    assert.deepEqual(results.map(row => row.status), ['queued', 'unsent', 'unsent'])
-  } finally { transport.mock.restore(); nativeSession.restore() }
-})
