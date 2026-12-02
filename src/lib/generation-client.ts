@@ -23,7 +23,10 @@ export async function awaitJobResult(response: Response, signal: AbortSignal,
 
 export async function awaitGeneration(response: Response, signal: AbortSignal, io?: Parameters<typeof awaitJobResult>[2]): Promise<string> {
   const result = await awaitJobResult(response, signal, io)
-  const id = result.video?.id ?? result.videoId
-  if (typeof id !== 'string' || !id) throw new Error('Identifiant video manquant')
+  if (result?.success === false || result?.error || (result?.status != null && result.status !== 'done')) {
+    throw new Error('Generation non confirmee. Consulte la bibliotheque.')
+  }
+  const id = result?.video?.id ?? result?.videoId
+  if (typeof id !== 'string' || !id.trim()) throw new Error('Identifiant video manquant')
   return id
 }
