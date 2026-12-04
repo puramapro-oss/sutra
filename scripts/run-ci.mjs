@@ -10,7 +10,7 @@ const profile = process.argv[2]
 const heapOptions = ciHeapOptions(process.env.SUTRA_CI_HEAP_MB)
 const nodeTests = [
   'scripts/test-subtitles-route.mts',
-  'scripts/test-cinema-project.mts', 'scripts/test-higgsfield-contracts.mts',
+  'scripts/test-cinema-project.mts', 'scripts/test-higgsfield-contracts.mts', 'scripts/test-meshy-contracts.ts',
   'scripts/test-create-manual-mode.mts',
   'scripts/test-caption-timeline.mts',
   'scripts/test-storyboard-create-draft.mts',
